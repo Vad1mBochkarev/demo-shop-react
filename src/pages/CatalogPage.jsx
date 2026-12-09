@@ -1,42 +1,78 @@
+import { useEffect, useState } from "react";
 import ProductCard from "../components/ProductCard";
-import {
-  enrichProduct,
-  filterAndSortProducts,
-  formatPrice,
-} from "../utils/catalogLogic";
+import { fetchCategories, fetchProducts } from "../services/api";
 
 export default function CatalogPage({
   catalogTitle,
   user,
-  products,
-  categories,
-  orders,
   search,
   onSearchChange,
   categoryId,
   onCategoryChange,
   sortBy,
   onSortChange,
-  draftItems,
-  onConfirmOrder,
-  onCancelOrder,
   onSelectProduct,
 }) {
-  const enrichedProducts = products.map((product) =>
-    enrichProduct(product, categories, orders)
-  );
+  const [categories, setCategories] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
 
-  const visibleProducts = user
-    ? filterAndSortProducts(enrichedProducts, {
-        search,
-        categoryId,
-        sortBy,
-      })
-    : enrichedProducts;
+  useEffect(() => {
+    let active = true;
 
-  const draftTotal = draftItems.reduce((sum, item) => {
-    return sum + item.unit_price * item.quantity;
-  }, 0);
+    async function loadCategories() {
+      try {
+        const data = await fetchCategories();
+        if (active) {
+          setCategories(data);
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMessage(error.message);
+        }
+      }
+    }
+
+    loadCategories();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadProducts() {
+      setLoading(true);
+      setErrorMessage("");
+
+      try {
+        const params = user
+          ? { search, categoryId, sort: sortBy }
+          : {};
+        const data = await fetchProducts(params);
+        if (active) {
+          setProducts(data);
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMessage(error.message);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadProducts();
+
+    return () => {
+      active = false;
+    };
+  }, [user, search, categoryId, sortBy]);
 
   return (
     <div>
@@ -82,40 +118,33 @@ export default function CatalogPage({
         </div>
       )}
 
-      {user && draftItems.length > 0 && (
-        <div className="panel">
-          <div className="page-bar">
-            <strong>
-              Черновик заказа: позиций — {draftItems.length}, сумма —{" "}
-              {formatPrice(draftTotal)}
-            </strong>
-            <div className="header-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onConfirmOrder}
-              >
-                Подтвердить заказ
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={onCancelOrder}
-              >
-                Отказаться от заказа
-              </button>
+      {errorMessage && (
+        <div
+          className="notice notice-error"
+          role="alert"
+        >
+          <div className="notice-body">
+            <span
+              className="notice-icon"
+              aria-hidden="true"
+            >
+              ⛔
+            </span>
+            <div>
+              <strong>Ошибка загрузки каталога</strong>
+              <div>{errorMessage}</div>
             </div>
           </div>
         </div>
       )}
 
-      {visibleProducts.length === 0 ? (
-        <div className="panel">
-          По заданным условиям товары не найдены.
-        </div>
+      {loading ? (
+        <div className="panel">Загрузка...</div>
+      ) : products.length === 0 ? (
+        <div className="panel">По заданным условиям товары не найдены.</div>
       ) : (
         <div className="catalog-list">
-          {visibleProducts.map((product) => (
+          {products.map((product) => (
             <ProductCard
               key={product.id}
               product={product}

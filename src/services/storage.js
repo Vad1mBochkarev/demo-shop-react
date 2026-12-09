@@ -1,15 +1,25 @@
-export function loadFromStorage(key, fallbackValue) {
+const USER_STORAGE_KEY = "de_store_current_user";
+
+export function loadUserFromStorage() {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
     if (!raw) {
-      return fallbackValue;
+      return null;
     }
     return JSON.parse(raw);
   } catch {
-    return fallbackValue;
+    return null;
   }
 }
 
-export function saveToStorage(key, value) {
-  localStorage.setItem(key, JSON.stringify(value));
+export function saveUserToStorage(user) {
+  if (!user) {
+    localStorage.removeItem(USER_STORAGE_KEY);
+    return;
+  }
+  localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+}
+
+export function clearUserFromStorage() {
+  localStorage.removeItem(USER_STORAGE_KEY);
 }

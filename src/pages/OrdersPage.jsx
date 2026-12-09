@@ -1,417 +1,221 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  calculateOrderTotal,
-  enrichProduct,
+  deleteOrder,
+  fetchOrders,
+  updateOrderStatus,
+} from "../services/api";
+import {
+  formatDate,
   formatPrice,
+  getRoleLabel,
+  getStatusLabel,
 } from "../utils/catalogLogic";
 
-export default function OrdersPage({
-  user,
-  users,
-  products,
-  categories,
-  orders,
-  targetClient,
-  onSelectTargetClient,
-  draftItems,
-  onRemoveDraftItem,
-  onConfirmOrder,
-  onCancelOrder,
-  onOpenProductForOrder,
-  onDeleteOrder,
-  onUpdateOrderDate,
-  onDeleteOrderItem,
-  onBack,
-}) {
-  const [productQuery, setProductQuery] = useState("");
-  const [dateDrafts, setDateDrafts] = useState({});
-  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState(null);
-  const [confirmDeleteItem, setConfirmDeleteItem] = useState(null);
+export default function OrdersPage({ user, onNotify, onBack }) {
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [busyOrderId, setBusyOrderId] = useState(null);
 
-  const isAdmin = user?.role_code === "admin";
+  const isManagerOrAdmin =
+    user.role === "manager" || user.role === "admin";
+  const isAdmin = user.role === "admin";
 
-  const enrichedProducts = products.map((product) =>
-    enrichProduct(product, categories, orders)
-  );
+  useEffect(() => {
+    let active = true;
 
-  const filteredProducts = enrichedProducts.filter((product) => {
-    const query = productQuery.trim().toLowerCase();
-    if (!query) {
-      return true;
+    async function loadOrders() {
+      setLoading(true);
+      setErrorMessage("");
+
+      try {
+        const data = await fetchOrders(user.id);
+        if (active) {
+          setOrders(data);
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMessage(error.message);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
     }
-    return product.name.toLowerCase().includes(query);
-  });
 
-  const draftTotal = draftItems.reduce((sum, item) => {
-    return sum + item.unit_price * item.quantity;
-  }, 0);
+    loadOrders();
 
-  const handleDateInputChange = (orderId, value) => {
-    setDateDrafts((prev) => ({
-      ...prev,
-      [orderId]: value,
-    }));
-  };
+    return () => {
+      active = false;
+    };
+  }, [user.id]);
 
-  const handleSaveDate = (order) => {
-    const nextDate = dateDrafts[order.id] ?? order.order_date;
-    if (!nextDate) {
+  const handleStatusChange = async (orderId, nextStatus) => {
+    if (busyOrderId !== null) {
       return;
     }
-    onUpdateOrderDate(order.id, nextDate);
+
+    setBusyOrderId(orderId);
+    setErrorMessage("");
+
+    try {
+      const updated = await updateOrderStatus(user.id, orderId, nextStatus);
+      setOrders((prev) =>
+        prev.map((order) => (order.id === orderId ? updated : order))
+      );
+
+      onNotify({
+        type: nextStatus === "cancelled" ? "warning" : "info",
+        title: "Статус заказа обновлён",
+        message:
+          nextStatus === "cancelled"
+            ? `Заказ №${orderId} отменён, остаток возвращён на склад.`
+            : `Заказ №${orderId} переведён в статус «${getStatusLabel(nextStatus)}».`,
+      });
+    } catch (error) {
+      setErrorMessage(error.message);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleDelete = async (orderId) => {
+    if (busyOrderId !== null) {
+      return;
+    }
+
+    setBusyOrderId(orderId);
+    setErrorMessage("");
+
+    try {
+      await deleteOrder(user.id, orderId);
+      setOrders((prev) => prev.filter((order) => order.id !== orderId));
+
+      onNotify({
+        type: "warning",
+        title: "Заказ удалён",
+        message: `Заказ №${orderId} удалён из базы данных.`,
+      });
+    } catch (error) {
+      setErrorMessage(error.message);
+    } finally {
+      setBusyOrderId(null);
+    }
   };
 
   return (
-    <div>
-      <div className="panel">
-        <div className="page-bar">
-          <h1>Управление заказами ({user.role_name})</h1>
-          <button
-            type="button"
-            className="btn"
-            onClick={onBack}
-          >
-            ← Назад
-          </button>
-        </div>
+    <div className="panel">
+      <div className="page-bar">
+        <h1>Заказы ({getRoleLabel(user.role)})</h1>
+        <button
+          type="button"
+          className="btn"
+          onClick={onBack}
+        >
+          ← Назад
+        </button>
+      </div>
 
-        <h2 style={{ marginTop: 0 }}>Оформление нового заказа</h2>
-        <div className="filters-bar">
-          <input
-            type="text"
-            className="input"
-            value={productQuery}
-            onChange={(event) => setProductQuery(event.target.value)}
-            placeholder="Поиск товара по наименованию..."
-          />
-
-          <select
-            className="select"
-            value={targetClient ? String(targetClient.id) : ""}
-            onChange={(event) => {
-              const found = users.find(
-                (item) => String(item.id) === event.target.value
-              );
-              if (found) {
-                onSelectTargetClient(found);
-              }
-            }}
-          >
-            {users.map((item) => (
-              <option
-                key={item.id}
-                value={String(item.id)}
-              >
-                {item.full_name} ({item.role_name})
-              </option>
-            ))}
-          </select>
-
-          <div className="field-hint">
-            Выберите товар ниже, чтобы указать размер и количество.
+      {errorMessage && (
+        <div
+          className="notice notice-error"
+          role="alert"
+        >
+          <div className="notice-body">
+            <span
+              className="notice-icon"
+              aria-hidden="true"
+            >
+              ⛔
+            </span>
+            <div>
+              <strong>Ошибка</strong>
+              <div>{errorMessage}</div>
+            </div>
           </div>
         </div>
+      )}
 
+      {loading ? (
+        <p>Загрузка...</p>
+      ) : orders.length === 0 ? (
+        <p>Заказов пока нет.</p>
+      ) : (
         <table className="table">
           <thead>
             <tr>
-              <th>Модель</th>
-              <th>Категория</th>
-              <th>Остаток</th>
-              <th>Итоговая цена</th>
-              <th>Действие</th>
+              <th>№</th>
+              <th>Дата</th>
+              <th>Клиент</th>
+              <th>Товар</th>
+              <th>Кол-во</th>
+              <th>Сумма</th>
+              <th>Статус</th>
+              <th>Действия</th>
             </tr>
           </thead>
           <tbody>
-            {filteredProducts.map((product) => (
-              <tr key={product.id}>
-                <td>
-                  {product.manufacturer_name} | {product.name}
-                </td>
-                <td>{product.categoryName}</td>
-                <td>
-                  {product.stockLabel} ({product.totalStock} шт.)
-                </td>
-                <td>{formatPrice(product.discountedPrice)}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={product.totalStock <= 0}
-                    onClick={() => onOpenProductForOrder(product.id)}
-                  >
-                    Выбрать размер
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {filteredProducts.length === 0 && (
-              <tr>
-                <td colSpan="5">Товары по запросу не найдены.</td>
-              </tr>
-            )}
+            {orders.map((order) => {
+              const isBusy = busyOrderId === order.id;
+
+              return (
+                <tr key={order.id}>
+                  <td>{order.id}</td>
+                  <td>{formatDate(order.createdAt)}</td>
+                  <td>{order.User?.fullName || `ID ${order.userId}`}</td>
+                  <td>{order.Product?.name || `Товар #${order.productId}`}</td>
+                  <td>{order.quantity}</td>
+                  <td>{formatPrice(order.totalPrice)}</td>
+                  <td>
+                    {getStatusLabel(order.status)} ({order.status})
+                  </td>
+                  <td>
+                    <div className="header-actions">
+                      {isManagerOrAdmin && order.status === "new" && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={isBusy}
+                          onClick={() =>
+                            handleStatusChange(order.id, "completed")
+                          }
+                        >
+                          {isBusy ? "Загрузка..." : "Выполнить"}
+                        </button>
+                      )}
+
+                      {order.status !== "cancelled" && (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={isBusy}
+                          onClick={() =>
+                            handleStatusChange(order.id, "cancelled")
+                          }
+                        >
+                          {isBusy ? "Загрузка..." : "Отменить"}
+                        </button>
+                      )}
+
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          disabled={isBusy}
+                          onClick={() => handleDelete(order.id)}
+                        >
+                          {isBusy ? "Загрузка..." : "Удалить"}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
-
-        {draftItems.length > 0 && (
-          <div style={{ marginTop: 18 }}>
-            <div className="page-bar">
-              <h3>
-                Текущий черновик для{" "}
-                {targetClient ? targetClient.full_name : user.full_name}
-              </h3>
-              <strong>Итого: {formatPrice(draftTotal)}</strong>
-            </div>
-
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Модель</th>
-                  <th>Размер</th>
-                  <th>Кол-во</th>
-                  <th>Цена за ед.</th>
-                  <th>Действие</th>
-                </tr>
-              </thead>
-              <tbody>
-                {draftItems.map((item) => (
-                  <tr key={item.variant_id}>
-                    <td>
-                      {item.manufacturer_name} | {item.product_name}
-                    </td>
-                    <td>{item.size}</td>
-                    <td>{item.quantity}</td>
-                    <td>{formatPrice(item.unit_price)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        onClick={() => onRemoveDraftItem(item.variant_id)}
-                      >
-                        Убрать
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <div
-              className="header-actions"
-              style={{ marginTop: 12, justifyContent: "flex-end" }}
-            >
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={onCancelOrder}
-              >
-                Отменить черновик
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onConfirmOrder}
-              >
-                Сохранить заказ
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <h2>Список заказов ({orders.length})</h2>
-
-      {orders.length === 0 && (
-        <div className="panel">Оформленных заказов пока нет.</div>
       )}
-
-      {orders.map((order) => {
-        const orderTotal = calculateOrderTotal(order);
-        const dateValue = dateDrafts[order.id] ?? order.order_date;
-
-        return (
-          <div
-            key={order.id}
-            className="panel"
-          >
-            <div className="page-bar">
-              <div>
-                <strong>Заказ №{order.id}</strong> — {order.client_full_name}
-                <div className="field-hint">
-                  Дата: {order.order_date} | Итоговая сумма:{" "}
-                  <strong>{formatPrice(orderTotal)}</strong>
-                </div>
-              </div>
-
-              <div className="header-actions">
-                {isAdmin && (
-                  <>
-                    <input
-                      type="date"
-                      className="input"
-                      style={{ width: "auto" }}
-                      value={dateValue}
-                      onChange={(event) =>
-                        handleDateInputChange(order.id, event.target.value)
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => handleSaveDate(order)}
-                    >
-                      Сохранить дату
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={() => setConfirmDeleteOrderId(order.id)}
-                >
-                  Удалить заказ
-                </button>
-              </div>
-            </div>
-
-            {confirmDeleteOrderId === order.id && (
-              <div className="notice notice-warning">
-                <div className="notice-body">
-                  <span
-                    className="notice-icon"
-                    aria-hidden="true"
-                  >
-                    ⚠️
-                  </span>
-                  <div>
-                    <strong>Подтвердите удаление заказа №{order.id}</strong>
-                    <div>
-                      Операция необратима. Все списанные остатки вернутся в
-                      каталог.
-                    </div>
-                  </div>
-                </div>
-                <div className="header-actions">
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={() => {
-                      onDeleteOrder(order.id);
-                      setConfirmDeleteOrderId(null);
-                    }}
-                  >
-                    Да, удалить
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => setConfirmDeleteOrderId(null)}
-                  >
-                    Отмена
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Модель</th>
-                  <th>Размер</th>
-                  <th>Количество</th>
-                  <th>Цена за ед.</th>
-                  <th>Сумма</th>
-                  {isAdmin && <th>Действие</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {order.items.map((item) => {
-                  const isConfirmingThisItem =
-                    confirmDeleteItem &&
-                    confirmDeleteItem.orderId === order.id &&
-                    confirmDeleteItem.itemId === item.id;
-
-                  return (
-                    <tr key={item.id}>
-                      <td>
-                        {item.manufacturer_name} | {item.product_name}
-                      </td>
-                      <td>{item.size}</td>
-                      <td>{item.quantity}</td>
-                      <td>{formatPrice(item.unit_price)}</td>
-                      <td>{formatPrice(item.unit_price * item.quantity)}</td>
-                      {isAdmin && (
-                        <td>
-                          {isConfirmingThisItem ? (
-                            <div className="header-actions">
-                              <button
-                                type="button"
-                                className="btn btn-danger"
-                                onClick={() => {
-                                  onDeleteOrderItem(order.id, item.id);
-                                  setConfirmDeleteItem(null);
-                                }}
-                              >
-                                Подтвердить
-                              </button>
-                              <button
-                                type="button"
-                                className="btn"
-                                onClick={() => setConfirmDeleteItem(null)}
-                              >
-                                Отмена
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-danger"
-                              onClick={() =>
-                                setConfirmDeleteItem({
-                                  orderId: order.id,
-                                  itemId: item.id,
-                                })
-                              }
-                            >
-                              Удалить позицию
-                            </button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {isAdmin &&
-              confirmDeleteItem &&
-              confirmDeleteItem.orderId === order.id && (
-                <div
-                  className="notice notice-warning"
-                  style={{ marginTop: 12, marginBottom: 0 }}
-                >
-                  <div className="notice-body">
-                    <span
-                      className="notice-icon"
-                      aria-hidden="true"
-                    >
-                      ⚠️
-                    </span>
-                    <div>
-                      <strong>Необратимая операция</strong>
-                      <div>
-                        Удаление позиции из заказа отменить нельзя. Количество
-                        товара будет возвращено на склад.
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-          </div>
-        );
-      })}
     </div>
   );
 }

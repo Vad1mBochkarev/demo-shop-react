@@ -1,12 +1,18 @@
-import { formatPrice } from "../utils/catalogLogic";
+import {
+  formatPrice,
+  getStockLabel,
+  isLowStock,
+} from "../utils/catalogLogic";
 
 export default function ProductCard({ product, onSelect }) {
   const imageSrc = product.image ? product.image : "/picture.png";
-  const cardClass = product.isLowStock
-    ? "product-card low-stock"
-    : "product-card";
+  const lowStock = isLowStock(product.stock);
+  const cardClass = lowStock ? "product-card low-stock" : "product-card";
+  const categoryName = product.Category?.name || "Без категории";
+  const titleText = product.manufacturer
+    ? `${product.manufacturer} | ${product.name}`
+    : product.name;
 
-  // Сбрасываем onerror перед заменой, чтобы избежать бесконечного цикла при недоступной заглушке
   const handleImageError = (event) => {
     event.currentTarget.onerror = null;
     event.currentTarget.src = "/picture.png";
@@ -25,24 +31,26 @@ export default function ProductCard({ product, onSelect }) {
       />
 
       <div>
-        <h3 className="product-title">
-          {product.manufacturer_name} | {product.name}
-        </h3>
+        <h3 className="product-title">{titleText}</h3>
         <div className="product-meta">
-          <span>Категория: {product.categoryName}</span>
+          <span>Категория: {categoryName}</span>
           <span>
-            Количество: {product.stockLabel} (всего {product.totalStock})
+            Количество: {getStockLabel(product.stock)} (всего {product.stock})
           </span>
-          <span>Состав: {product.composition}</span>
+          {product.composition ? (
+            <span>Состав: {product.composition}</span>
+          ) : (
+            <span>Описание: {product.description}</span>
+          )}
         </div>
       </div>
 
       <div className="product-price-col">
         {product.discountPercent > 0 && (
-          <span className="price-old">{formatPrice(product.base_price)}</span>
+          <span className="price-old">{formatPrice(product.price)}</span>
         )}
         <span className="price-current">
-          {formatPrice(product.discountedPrice)}
+          {formatPrice(product.finalPrice)}
         </span>
         {product.discountPercent > 0 ? (
           <span className="discount-badge">
