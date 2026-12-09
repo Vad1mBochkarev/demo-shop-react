@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import rawMockData from "./data/mockData.json";
+import { loadFromStorage, saveToStorage } from "./services/storage";
+import { adjustProductStock } from "./utils/catalogLogic";
+import NoticeBanner from "./components/NoticeBanner";
+import CatalogPage from "./pages/CatalogPage";
+import ProductDetailPage from "./pages/ProductDetailPage";
+import OrdersPage from "./pages/OrdersPage";
 
-// Выберите ваш вариант: "variantA" (обувь) или "variantB" (спортинвентарь)
+// Вариант А — магазин обуви «ООО «СтепМаркет»»
 const ACTIVE_VARIANT = "variantA";
 const STORAGE_KEY = `pr_de_state_${ACTIVE_VARIANT}`;
 
@@ -16,65 +22,44 @@ const PAGE_TITLES = {
 };
 
 function loadInitialState() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      return JSON.parse(saved);
-    }
-  } catch {
-    // Если данные в localStorage повреждены — используем стартовый mockData.json
-  }
-
-  return {
+  return loadFromStorage(STORAGE_KEY, {
     products: initialDataset.products,
     orders: initialDataset.orders,
-  };
+  });
 }
 
 export default function App() {
   const [initialState] = useState(loadInitialState);
 
-  // Основные данные приложения (синхронизируются с localStorage)
   const [products, setProducts] = useState(initialState.products);
   const [orders, setOrders] = useState(initialState.orders);
   const users = initialDataset.users;
   const categories = initialDataset.categories;
 
-  // Текущий авторизованный пользователь (null = Гость)
   const [user, setUser] = useState(null);
   const [loginInput, setLoginInput] = useState("");
 
-  // Многоэкранная навигация: "catalog" | "detail" | "login" | "orders"
   const [screen, setScreen] = useState("catalog");
   const [prevScreen, setPrevScreen] = useState("catalog");
   const [selectedProductId, setSelectedProductId] = useState(null);
 
-  // Фильтры каталога (доступны авторизованному пользователю)
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("all");
   const [sortBy, setSortBy] = useState("");
 
-  // Черновик текущего заказа и клиент, на которого он оформляется
   const [draftItems, setDraftItems] = useState([]);
   const [targetClient, setTargetClient] = useState(null);
 
-  // Единое уведомление (type: "info" | "warning" | "error")
   const [notice, setNotice] = useState(null);
 
-  // 1. Динамический заголовок вкладки браузера
   useEffect(() => {
     document.title = PAGE_TITLES[screen] || COMPANY_NAME;
   }, [screen]);
 
-  // 2. Сохранение товаров и заказов в localStorage при любых изменениях
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ products, orders })
-    );
+    saveToStorage(STORAGE_KEY, { products, orders });
   }, [products, orders]);
 
-  // Навигация между экранами с запоминанием предыдущего экрана для кнопки «Назад»
   const navigateTo = (nextScreen) => {
     setPrevScreen(screen);
     setScreen(nextScreen);
@@ -88,10 +73,24 @@ export default function App() {
     }
   };
 
-  // Авторизация только по логину (без пароля)
+  const handleOpenProduct = (productId) => {
+    setSelectedProductId(productId);
+    navigateTo("detail");
+  };
+
   const handleLogin = (event) => {
     event.preventDefault();
     const cleanedLogin = loginInput.trim();
+
+    if (!cleanedLogin) {
+      setNotice({
+        type: "error",
+        title: "Ошибка авторизации",
+        message: "Введите логин пользователя (например: client1, manager1, admin1).",
+      });
+      return;
+    }
+
     const foundUser = users.find((item) => item.login === cleanedLogin);
 
     if (!foundUser) {
@@ -114,7 +113,6 @@ export default function App() {
     });
   };
 
-  // Выход из аккаунта и сброс фильтров
   const handleLogout = () => {
     setUser(null);
     setTargetClient(null);
@@ -123,9 +121,56 @@ export default function App() {
     setCategoryId("all");
     setSortBy("");
     setScreen("catalog");
+    setNotice({
+      type: "info",
+      title: "Выход из системы",
+      message: "Вы перешли в гостевой режим.",
+    });
   };
 
-  // Подтверждение заказа (допишите списание остатков в массиве products)
+  const handleAddDraftItem = (newItem) => {
+    setDraftItems((prev) => {
+      const existing = prev.find(
+        (item) => item.variant_id === newItem.variant_id
+      );
+
+      if (existing) {
+        return prev.map((item) => {
+          if (item.variant_id !== newItem.variant_id) {
+            return item;
+          }
+          return {
+            ...item,
+            quantity: item.quantity + newItem.quantity,
+          };
+        });
+      }
+
+      return [...prev, newItem];
+    });
+
+    setNotice({
+      type: "info",
+      title: "Позиция добавлена в черновик",
+      message: `${newItem.product_name} (размер ${newItem.size}, ${newItem.quantity} шт.).`,
+    });
+  };
+
+  const handleRemoveDraftItem = (variantId) => {
+    setDraftItems((prev) =>
+      prev.filter((item) => item.variant_id !== variantId)
+    );
+  };
+
+  const handleCancelOrder = () => {
+    setDraftItems([]);
+    setNotice({
+      type: "warning",
+      title: "Заказ отменён",
+      message: "Черновик заказа очищен, остатки на складе не изменились.",
+    });
+  };
+
   const handleConfirmOrder = () => {
     const orderOwner = targetClient || user;
     if (!orderOwner || draftItems.length === 0) {
@@ -154,10 +199,7 @@ export default function App() {
       })),
     };
 
-    // TODO: обновите состояние products через setProducts(...),
-    // уменьшив quantity у каждого заказанного варианта (variant_id)
-    // на заказанное количество, чтобы остатки в каталоге пересчитались.
-
+    setProducts((prev) => adjustProductStock(prev, newOrder.items, -1));
     setOrders((prev) => [newOrder, ...prev]);
     setDraftItems([]);
     setTargetClient(user);
@@ -165,7 +207,84 @@ export default function App() {
     setNotice({
       type: "info",
       title: "Заказ оформлен",
-      message: `Заказ №${newOrder.id} успешно сохранён.`,
+      message: `Заказ №${newOrder.id} успешно сохранён, остатки обновлены.`,
+    });
+  };
+
+  const handleDeleteOrder = (orderId) => {
+    const orderToDelete = orders.find((order) => order.id === orderId);
+    if (!orderToDelete) {
+      return;
+    }
+
+    setProducts((prev) => adjustProductStock(prev, orderToDelete.items, 1));
+    setOrders((prev) => prev.filter((order) => order.id !== orderId));
+    setNotice({
+      type: "warning",
+      title: "Заказ удалён",
+      message: `Заказ №${orderId} удалён, списанные остатки возвращены в каталог.`,
+    });
+  };
+
+  const handleUpdateOrderDate = (orderId, nextDate) => {
+    if (user?.role_code !== "admin") {
+      return;
+    }
+
+    setOrders((prev) =>
+      prev.map((order) => {
+        if (order.id !== orderId) {
+          return order;
+        }
+        return {
+          ...order,
+          order_date: nextDate,
+        };
+      })
+    );
+
+    setNotice({
+      type: "info",
+      title: "Дата заказа изменена",
+      message: `Для заказа №${orderId} установлена дата ${nextDate}.`,
+    });
+  };
+
+  const handleDeleteOrderItem = (orderId, itemId) => {
+    if (user?.role_code !== "admin") {
+      return;
+    }
+
+    const targetOrder = orders.find((order) => order.id === orderId);
+    if (!targetOrder) {
+      return;
+    }
+
+    const removedItem = targetOrder.items.find((item) => item.id === itemId);
+    if (!removedItem) {
+      return;
+    }
+
+    setProducts((prev) => adjustProductStock(prev, [removedItem], 1));
+
+    setOrders((prev) =>
+      prev
+        .map((order) => {
+          if (order.id !== orderId) {
+            return order;
+          }
+          return {
+            ...order,
+            items: order.items.filter((item) => item.id !== itemId),
+          };
+        })
+        .filter((order) => order.items.length > 0)
+    );
+
+    setNotice({
+      type: "warning",
+      title: "Позиция удалена из заказа",
+      message: `${removedItem.product_name} (${removedItem.quantity} шт.) возвращена на склад.`,
     });
   };
 
@@ -173,9 +292,11 @@ export default function App() {
     user !== null &&
     (user.role_code === "manager" || user.role_code === "admin");
 
+  const selectedProduct =
+    products.find((product) => product.id === selectedProductId) || null;
+
   return (
     <div>
-      {/* Шапка приложения: логотип, название, кнопки ролей и ФИО в правом верхнем углу */}
       <header className="app-header">
         <div
           className="brand"
@@ -229,24 +350,11 @@ export default function App() {
       </header>
 
       <main className="container">
-        {/* TODO: подключите компонент NoticeBanner для показа notice */}
-        {notice && (
-          <div className={`notice notice-${notice.type}`}>
-            <div className="notice-body">
-              <strong>{notice.title}: </strong>
-              <span>{notice.message}</span>
-            </div>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setNotice(null)}
-            >
-              Закрыть
-            </button>
-          </div>
-        )}
+        <NoticeBanner
+          notice={notice}
+          onClose={() => setNotice(null)}
+        />
 
-        {/* Экран 1: Авторизация */}
         {screen === "login" && (
           <div className="panel login-box">
             <div className="page-bar">
@@ -281,53 +389,65 @@ export default function App() {
           </div>
         )}
 
-        {/* Экран 2: Главный каталог */}
         {screen === "catalog" && (
-          <div>
-            <div className="page-bar">
-              <h1>{initialDataset.catalogTitle}</h1>
-            </div>
-
-            {/* TODO: добавьте панель поиска, фильтрации (с «Все категории») и сортировки для user !== null */}
-            {/* TODO: вычислите скидку 25% и остатки через src/utils/catalogLogic.js и отрендерите ProductCard */}
-            <div className="panel">
-              Загружено товаров из mockData.json: {products.length}. Замените этот блок на список карточек ProductCard.
-            </div>
-          </div>
+          <CatalogPage
+            catalogTitle={initialDataset.catalogTitle}
+            user={user}
+            products={products}
+            categories={categories}
+            orders={orders}
+            search={search}
+            onSearchChange={setSearch}
+            categoryId={categoryId}
+            onCategoryChange={setCategoryId}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            draftItems={draftItems}
+            onConfirmOrder={handleConfirmOrder}
+            onCancelOrder={handleCancelOrder}
+            onSelectProduct={handleOpenProduct}
+          />
         )}
 
-        {/* Экран 3: Карточка просмотра товара */}
         {screen === "detail" && (
-          <div className="panel">
-            <div className="page-bar">
-              <h1>Карточка товара (ID: {selectedProductId})</h1>
-              <button
-                type="button"
-                className="btn"
-                onClick={handleBack}
-              >
-                ← Назад
-              </button>
-            </div>
-            {/* TODO: подключите компонент ProductDetailView */}
-          </div>
+          <ProductDetailPage
+            key={selectedProductId}
+            product={selectedProduct}
+            categories={categories}
+            orders={orders}
+            user={user}
+            users={users}
+            targetClient={targetClient}
+            onSelectTargetClient={setTargetClient}
+            draftItems={draftItems}
+            onAddDraftItem={handleAddDraftItem}
+            onRemoveDraftItem={handleRemoveDraftItem}
+            onConfirmOrder={handleConfirmOrder}
+            onCancelOrder={handleCancelOrder}
+            onGoToLogin={() => navigateTo("login")}
+            onBack={handleBack}
+          />
         )}
 
-        {/* Экран 4: Управление заказами (Менеджер / Администратор) */}
         {screen === "orders" && canManageOrders && (
-          <div className="panel">
-            <div className="page-bar">
-              <h1>Управление заказами ({user.role_name})</h1>
-              <button
-                type="button"
-                className="btn"
-                onClick={handleBack}
-              >
-                ← Назад
-              </button>
-            </div>
-            {/* TODO: подключите компонент OrdersView */}
-          </div>
+          <OrdersPage
+            user={user}
+            users={users}
+            products={products}
+            categories={categories}
+            orders={orders}
+            targetClient={targetClient}
+            onSelectTargetClient={setTargetClient}
+            draftItems={draftItems}
+            onRemoveDraftItem={handleRemoveDraftItem}
+            onConfirmOrder={handleConfirmOrder}
+            onCancelOrder={handleCancelOrder}
+            onOpenProductForOrder={handleOpenProduct}
+            onDeleteOrder={handleDeleteOrder}
+            onUpdateOrderDate={handleUpdateOrderDate}
+            onDeleteOrderItem={handleDeleteOrderItem}
+            onBack={handleBack}
+          />
         )}
       </main>
     </div>

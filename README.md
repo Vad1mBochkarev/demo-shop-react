@@ -1,16 +1,44 @@
-# React + Vite
+# ПР ДЭ (React) — Интерфейс каталога, заказов и ролей
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Клиентское SPA-приложение на **React (Vite)** с локальными мок-данными и сохранением состояния в `localStorage`.
 
-Currently, two official plugins are available:
+## Выбранный вариант
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Вариант А (`variantA`)** — магазин обуви **ООО «СтепМаркет»** (выбор размера обуви и количества пар).
 
-## React Compiler
+## Реализованный функционал
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- **Многоэкранная навигация без внешних роутеров:** каталог, вход в систему, карточка товара, управление заказами, кнопка «Назад» и динамический заголовок вкладки `document.title`.
+- **Авторизация без пароля:** вход по логину (`client1`, `client2`, `manager1`, `admin1`), отображение ФИО и роли в шапке, уведомления об ошибках без `window.alert`, гостевой режим.
+- **Каталог товаров (3-колоночный макет):**
+  - Подстановка заглушки `/picture.png` при пустом поле `image` или ошибке загрузки.
+  - Расчёт суммарного остатка (`много` при `> 5`, `мало` при `<= 5`) и светло-красная подсветка карточки при остатке `<= 3`.
+  - Автоматическая скидка **25%** для товаров без заказов за предыдущий календарный месяц (с перечёркнутой исходной ценой).
+  - Живой поиск по наименованию и описанию, фильтр категорий (с пунктом «Все категории») и сортировка по итоговой цене, работающие совместно.
+- **Карточка товара и оформление заказа:**
+  - Блокировка размеров с нулевым остатком.
+  - Валидация поля количества (запрет букв, нуля, отрицательных чисел и превышения остатка).
+  - Черновик заказа, подтверждение (создание заказа и иммутабельное списание остатков) и отмена заказа.
+- **Управление заказами и разделение прав:**
+  - Доступно только ролям **Менеджер** и **Администратор**.
+  - Создание нового заказа (с поиском по каталогу и выбором клиента) и удаление заказа целиком с возвратом остатков.
+  - **Только Администратор:** изменение даты заказа и удаление отдельных позиций из заказа (с предупреждением о необратимости и возвратом количества на склад).
+- **Хранение данных:** бизнес-логика вынесена в `src/utils/catalogLogic.js`, работа с `localStorage` — в `src/services/storage.js`.
 
-## Expanding the ESLint configuration
+## Запуск проекта
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```bash
+npm install
+npm run dev
+```
+
+Для сброса данных к исходному `mockData.json` очистите `localStorage` в DevTools (`Application → Local Storage`).
+
+## Тестовые логины
+
+| Логин | Роль |
+| --- | --- |
+| `client1` | Клиент |
+| `client2` | Клиент |
+| `manager1` | Менеджер |
+| `admin1` | Администратор |
